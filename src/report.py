@@ -17,7 +17,7 @@ engine.py가 넘겨준 결과(날짜별 계좌 총액, 거래 목록)를 가공�
   Profit Factor: 총 수익 금액 ÷ 총 손실 금액. 1보다 크면 전체적으로 돈을 번 전략
   벤치마크     : 같은 기간 지수(S&P 500, 코스피)를 그냥 사서 들고 있었을 때의 성적
 
-만드는 파일 (reports/backtest_시장_box/ 폴더)
+만드는 파일 (reports/backtest_시장_전략이름/ 폴더)
   summary.md         : 성적표 요약 + 한계·주의사항
   metrics.json       : 성적 지표 원본 숫자
   trades.csv         : 완료된 거래 목록 (엑셀로 열 수 있음)
@@ -25,7 +25,7 @@ engine.py가 넘겨준 결과(날짜별 계좌 총액, 거래 목록)를 가공�
   open_positions.csv : 아직 들고 있는 종목
   equity.csv / .png  : 날짜별 계좌 총액 + 그래프 (전략 vs 벤치마크, 낙폭)
   scan_날짜.csv       : 마지막 날 매수 조건에 맞은 종목 (오늘의 후보)
-  charts/종목.html    : 종목별 캔들 차트 (박스·손절선·매수·매도 표시, 브라우저로 열기)
+  charts/종목.html    : 종목별 캔들 차트 (매수·매도 표시, 브라우저로 열기)
 """
 from __future__ import annotations
 
@@ -199,12 +199,9 @@ def plot_equity(eq: pd.Series, bench: pd.Series | None, path: Path, title: str) 
 # ---------------------------------------------------------------------
 # [4] 종목별 차트 — HTML 파일 (브라우저로 열면 확대·마우스 올리기 가능)
 # ---------------------------------------------------------------------
-def plot_symbol(df: pd.DataFrame, trades: pd.DataFrame, symbol: str, lookback: int,
-                stop_pct: float, path: Path) -> None:
+def plot_symbol(df: pd.DataFrame, trades: pd.DataFrame, symbol: str, path: Path) -> None:
     """
     캔들 차트 위에 표시하는 것
-      파란 사각형 : 매수 시점에 인식한 박스 (박스 계산 60일 ~ 매도일)
-      빨간 점선   : 손절선 (박스 하단 × 0.95)
       ▲ 파랑     : 매수 지점
       ▼ 주황     : 매도 지점 (마우스 올리면 수익률·청산 사유 표시)
 
@@ -218,18 +215,6 @@ def plot_symbol(df: pd.DataFrame, trades: pd.DataFrame, symbol: str, lookback: i
     fig.add_trace(go.Candlestick(x=df.index, open=df["open"], high=df["high"], low=df["low"],
                                  close=df["close"], name=symbol,
                                  increasing_line_color=C_UP, decreasing_line_color=C_DOWN))
-    pos = {d: i for i, d in enumerate(df.index)}   # 날짜 → 몇 번째 봉인지
-    for _, tr in trades.iterrows():
-        # 박스 사각형: 신호일 기준 60봉 전부터 매도일까지
-        i_sig = pos.get(tr["entry_signal_date"])
-        x0 = df.index[max(0, i_sig - lookback)] if i_sig is not None else tr["entry_signal_date"]
-        x1 = tr["exit_date"]
-        fig.add_shape(type="rect", x0=x0, x1=x1, y0=tr["box_low"], y1=tr["box_high"],
-                      line=dict(color=C_STRATEGY, width=1), fillcolor=C_STRATEGY, opacity=0.08)
-        # 손절선
-        fig.add_shape(type="line", x0=tr["entry_date"], x1=x1,
-                      y0=tr["box_low"] * (1 - stop_pct), y1=tr["box_low"] * (1 - stop_pct),
-                      line=dict(color=C_DOWN, width=1, dash="dot"))
     if len(trades):
         # 매수 표시 ▲
         fig.add_trace(go.Scatter(
@@ -246,7 +231,7 @@ def plot_symbol(df: pd.DataFrame, trades: pd.DataFrame, symbol: str, lookback: i
             text=[f"{r:.2%} / {e.split(' ')[0]}" for r, e in
                   zip(trades["return_pct"], trades["exit_reason"])],
             hovertemplate="매도 %{x|%Y-%m-%d}<br>%{y:.2f}<br>%{text}<extra></extra>"))
-    fig.update_layout(title=f"{symbol} - 박스권 매매 (사각형=매수 시점 박스, 점선=손절선)",
+    fig.update_layout(title=f"{symbol} - 매매 기록",
                       xaxis_rangeslider_visible=False, template="plotly_white",
                       hovermode="x", height=650, legend=dict(orientation="h", y=1.02, x=1,
                                                               xanchor="right", yanchor="bottom"))
@@ -286,7 +271,6 @@ def write_report(out_dir: Path, name: str, res: BacktestResult, data: dict[str, 
         top = res.trades["symbol"].value_counts().head(max_charts).index
         for sym in top:
             plot_symbol(data[sym], res.trades[res.trades["symbol"] == sym], sym,
-                        int(strategy_params["lookback"]), float(strategy_params["stop_below_box_pct"]),
                         chart_dir / f"{sym.replace('^', '')}.html")
     log.info("리포트 저장: %s", out_dir)
     return m

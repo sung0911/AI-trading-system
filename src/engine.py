@@ -153,7 +153,7 @@ def run_backtest(data: dict[str, pd.DataFrame], strategy: Strategy, market_cfg: 
                  risk_cfg: dict, start=None, end=None) -> BacktestResult:
     """
     data       : {종목코드: 주가표}   (data_loader.py가 받아온 것)
-    strategy   : 사용할 전략         (BoxStrategy)
+    strategy   : 사용할 전략         (strategies/base.py의 Strategy를 따르는 것)
     market_cfg : config.yaml의 markets.us 또는 markets.kr (시작 자금, 비용)
     risk_cfg   : config.yaml의 risk (종목당 10%, 최대 10종목, 최대 60일)
     """
@@ -164,6 +164,7 @@ def run_backtest(data: dict[str, pd.DataFrame], strategy: Strategy, market_cfg: 
     max_weight = float(risk_cfg["max_weight"])         # 종목당 최대 비중
     max_positions = int(risk_cfg["max_positions"])     # 최대 보유 종목 수
     max_hold = risk_cfg.get("max_hold_days")           # 최대 보유 기간
+    max_hold = getattr(strategy, "p", {}).get("max_hold_days", max_hold)  # 전략에 따로 있으면 그걸 우선
 
     # ---- 준비: 모든 종목의 신호표를 미리 계산 ----
     # 전략은 각 날짜에 "그날까지의 정보"만 쓰도록 만들어져 있다 (tests에서 검증).
@@ -222,7 +223,8 @@ def run_backtest(data: dict[str, pd.DataFrame], strategy: Strategy, market_cfg: 
             if sym not in bars or sym in pending_sells:
                 continue
             pos.bars_held += 1                                    # 보유일 +1
-            reason = strategy.exit_reason(pos.meta, bars[sym])    # 전략에게 질문 (손절/익절?)
+            # 전략에게 질문 (손절/익절?) — 산 가격도 함께 알려준다 (+5% 익절 계산용)
+            reason = strategy.exit_reason({**pos.meta, "entry_price": pos.entry_price}, bars[sym])
             if reason is None and max_hold is not None and pos.bars_held >= int(max_hold):
                 reason = f"max_hold {pos.bars_held}bars"          # 60일 넘게 보유 → 정리
             if reason:

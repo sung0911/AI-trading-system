@@ -7,7 +7,8 @@
 
   ① config.yaml 읽기         (src/config.py)
   ② 주가 받기/불러오기        (src/data_loader.py)
-  ③ 박스 전략 준비            (src/strategies/box.py  ← 안에서 indicators.py 사용)
+  ③ 전략 준비                (src/strategies/__init__.py 의 STRATEGIES 에 등록된 일봉 전략)
+                             ※ 지금은 등록된 일봉 전략이 없음. 1분봉 스캘핑은 scripts/sim_fabio.py
   ④ 백테스트 실행             (src/engine.py)
   ⑤ 성적표 저장               (src/report.py)
   → 미국(us), 한국(kr) 시장마다 ②~⑤를 반복
@@ -17,6 +18,7 @@
   python scripts/backtest.py --market us     # 미국만
   python scripts/backtest.py --market kr     # 한국만
   python scripts/backtest.py --no-update     # 인터넷 다운로드 없이 저장된 주가만 사용 (빠름)
+  python scripts/backtest.py --strategy 이름  # 등록된 전략 중 하나만 (기본: 등록된 전략 전부)
   python scripts/backtest.py --config 다른설정.yaml   # 다른 설정 파일로 실행
 """
 from __future__ import annotations
@@ -33,7 +35,7 @@ from src.config import load_config, resolve, setup_logging  # noqa: E402
 from src.data_loader import DataStore  # noqa: E402
 from src.engine import run_backtest  # noqa: E402
 from src.report import write_report  # noqa: E402
-from src.strategies import BoxStrategy  # noqa: E402
+from src.strategies import STRATEGIES  # noqa: E402
 
 log = logging.getLogger("backtest")
 
@@ -44,6 +46,7 @@ def main() -> None:
     ap.add_argument("--config", default=None)                                # 설정 파일 경로
     ap.add_argument("--market", choices=["us", "kr", "all"], default="all")  # 시장 선택
     ap.add_argument("--no-update", action="store_true", help="다운로드 없이 캐시만 사용")
+    ap.add_argument("--strategy", default="all")      # 전략 이름 또는 all
     args = ap.parse_args()
 
     # ---- ① 설정 읽기, 로그 파일 준비 (logs/backtest_날짜_시간.log) ----
@@ -52,8 +55,10 @@ def main() -> None:
 
     # ---- 부품 준비: 주가 창고 관리인, 전략 ----
     store = DataStore(cfg["data"], resolve(cfg["data"]["cache_dir"]))
-    params = cfg["strategy"]["box"]
-    strategy = BoxStrategy(params)
+    names = list(STRATEGIES) if args.strategy == "all" else [args.strategy]
+    if not names:
+        log.warning("등록된 일봉 전략이 없습니다. 1분봉 스캘핑은 python scripts/sim_fabio.py 로 실행하세요.")
+        return
     markets = ["us", "kr"] if args.market == "all" else [args.market]
 
     # ---- 시장마다 반복 ----
@@ -77,20 +82,24 @@ def main() -> None:
             log.error("[%s] 데이터가 없어 건너뜀", mk)
             continue
 
-        # ④ 백테스트 실행
-        res = run_backtest(data, strategy, mcfg, cfg["risk"],
-                           cfg["backtest"].get("start"), cfg["backtest"].get("end"))
+        for name in names:                              # 전략마다 반복 (같은 주가로 공정 비교)
+            params = cfg["strategy"][name]
+            strategy = STRATEGIES[name](params)
 
-        # ⑤ 성적표 저장 → reports/backtest_us_box/ 또는 reports/backtest_kr_box/
-        out = resolve(cfg["report"]["out_dir"]) / f"backtest_{mk}_box"
-        m = write_report(out, f"{mk.upper()} / box", res, data,
-                         bench_df["close"] if bench_df is not None else None, mcfg["currency"],
-                         params, int(cfg["report"]["max_symbol_charts"]), failed)
+            # ④ 백테스트 실행
+            res = run_backtest(data, strategy, mcfg, cfg["risk"],
+                               cfg["backtest"].get("start"), cfg["backtest"].get("end"))
 
-        # 터미널에 한 줄 요약 출력
-        log.info("[%s] 누적 %.2f%% | CAGR %.2f%% | MDD %.2f%% | 거래 %d회 | 승률 %s",
-                 mk, m["total_return"] * 100, m["cagr"] * 100, m["mdd"] * 100, m["num_trades"],
-                 f"{m['win_rate']:.1%}" if "win_rate" in m else "-")
+            # ⑤ 성적표 저장 → reports/backtest_us_전략이름/
+            out = resolve(cfg["report"]["out_dir"]) / f"backtest_{mk}_{name}"
+            m = write_report(out, f"{mk.upper()} / {name}", res, data,
+                             bench_df["close"] if bench_df is not None else None, mcfg["currency"],
+                             params, int(cfg["report"]["max_symbol_charts"]), failed)
+
+            # 터미널에 한 줄 요약 출력
+            log.info("[%s/%s] 누적 %.2f%% | CAGR %.2f%% | MDD %.2f%% | 거래 %d회 | 승률 %s",
+                     mk, name, m["total_return"] * 100, m["cagr"] * 100, m["mdd"] * 100,
+                     m["num_trades"], f"{m['win_rate']:.1%}" if "win_rate" in m else "-")
     log.info("로그 파일: %s", log_file)
 
 
