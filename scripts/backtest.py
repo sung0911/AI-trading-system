@@ -8,7 +8,7 @@
   ① config.yaml 읽기         (src/config.py)
   ② 주가 받기/불러오기        (src/data_loader.py)
   ③ 전략 준비                (src/strategies/__init__.py 의 STRATEGIES 에 등록된 일봉 전략)
-                             ※ 지금은 등록된 일봉 전략이 없음. 1분봉 스캘핑은 scripts/sim_fabio.py
+                             ※ 지금은 등록된 일봉 전략이 없음
   ④ 백테스트 실행             (src/engine.py)
   ⑤ 성적표 저장               (src/report.py)
   → 미국(us), 한국(kr) 시장마다 ②~⑤를 반복
@@ -57,7 +57,7 @@ def main() -> None:
     store = DataStore(cfg["data"], resolve(cfg["data"]["cache_dir"]))
     names = list(STRATEGIES) if args.strategy == "all" else [args.strategy]
     if not names:
-        log.warning("등록된 일봉 전략이 없습니다. 1분봉 스캘핑은 python scripts/sim_fabio.py 로 실행하세요.")
+        log.warning("등록된 일봉 전략이 없습니다.")
         return
     markets = ["us", "kr"] if args.market == "all" else [args.market]
 
